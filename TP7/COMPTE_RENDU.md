@@ -11,12 +11,12 @@
 
 Où se trouve votre fichier `ci.yml` dans le dépôt (chemin complet depuis la racine) ?
 
-…
+`.github/workflows/ci.yml`
 
 Dernière ligne de `python -m pytest` après la mise en place :
 
 ```
-(collez ici)
+5 failed, 45 passed, 4 warnings in 12.24s
 ```
 
 ## 2. Sprint 1 : le fichier ci.yml
@@ -24,55 +24,113 @@ Dernière ligne de `python -m pytest` après la mise en place :
 Votre fichier `ci.yml` (les deux jobs) :
 
 ```yaml
-(collez ici)
+# Intégration continue de MaintAI (TP7).
+# GitHub ne lit ce fichier qu'à la racine du dépôt : .github/workflows/ci.yml
+# À chaque push sur main et à chaque pull request : lint, entraînement, tests, image Docker.
+# À chaque tag v* (v0.5.0, v0.5.1...) : l'image est en plus publiée sur ghcr.io.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: TP7
+
+jobs:
+  test:
+    runs-on: ubuntu-latest             # une machine Linux neuve, prêtée par GitHub
+    steps:
+      - uses: actions/checkout@v5      # 1. récupérer le code du commit
+      - uses: actions/setup-python@v6  # 2. installer Python, comme sur nos PC
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: TP7/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -e .
+      - run: ruff check maintai tests ui
+      - run: python -m maintai.dataset
+      - run: python -m maintai.train
+      - run: python -m pytest
+      - uses: actions/upload-artifact@v6       # 7. le modèle produit, téléchargeable depuis la page du run
+        with:
+          name: maintai-modele
+          path: |
+            TP7/models/
+            TP7/data/sensors.csv
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t maintai:ci .
+      - name: Publier l'image (tags v* seulement)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/maintai:${GITHUB_REF_NAME}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag maintai:ci "$IMAGE"
+          docker push "$IMAGE"
+          echo "Image publiée : $IMAGE"
 ```
 
 Le premier run de la pull request :
 
 | Question | Réponse |
 |---|---|
-| lien du run (onglet Actions) | |
-| durée | |
-| étape en échec | |
-| étapes et job « skipped » | |
-| tests en échec (journal de l'étape rouge) | |
+| lien du run (onglet Actions) | [Premier run](https://github.com/HB642802y/Session09-tp7/actions/runs/47091553569) |
+| durée | 72 s |
+| étape en échec | `python -m pytest` |
+| étapes et job « skipped » | Dépôt de l’artefact, nettoyage de setup-python, job `image` |
+| tests en échec (journal de l'étape rouge) | 5 tests de `test_monitoring.py` : journal des requêtes, compteurs, journal des prédictions, dérive par variable, code de sortie |
 
 **Piège.** Avec `ci.yml` resté dans `TP/TP7/.github/workflows/`, que montre l'onglet Actions ? Pourquoi ?
 
-…
+GitHub Actions ne découvre les workflows que dans `.github/workflows/` à la racine du dépôt. Ce workflow imbriqué n’apparaît donc pas dans Actions.
 
 Pourquoi ne faut-il pas fusionner une pull request rouge ?
 
-…
+Une PR rouge peut introduire une régression sur `main` et bloquer la construction ou la publication de la prochaine version.
 
 ## 3. Sprint 2 : surveiller
 
 Trois lignes de `docker compose logs api` :
 
 ```
-(collez ici)
+api-1 | 2026-12-03 20:48:34,831 INFO POST /v1/predict 200 3.1 ms
+api-1 | 2026-12-03 20:48:34,835 INFO POST /v1/predict 200 3.4 ms
+api-1 | 2026-12-03 20:48:35,949 INFO GET /stats 200 1.0 ms
 ```
 
 Réponse de `GET /stats` après vos essais :
 
 ```
-(collez ici)
+{"requests":101,"errors":0,"mean_latency_ms":3.5,"by_status":{"200":101}}
 ```
 
 | Relevés envoyés | Commande | Sortie de `python -m maintai.drift` (variable, écart) | Code de sortie |
 |---|---|---|---|
-| normaux | `simulate --key ...` | | |
-| puis plus chauds | `simulate --key ... --hotter 15 --seed 2` | | |
+| normaux | `simulate --key ...` | 50 relevés, température 0,02, aucune dérive | 0 |
+| puis plus chauds | `simulate --key ... --hotter 15 --seed 2` | 100 relevés cumulés, dérive de température de 0,76 écart-type | 1 |
 
 Le run de la pull request après le sprint 2 : lien, durée, résultat.
 
-…
+[Run Sprint 2](https://github.com/HB642802y/Session09-tp7/actions/runs/47097294918) · 161 s, réussi.
 
 ## 4. Sprint 3 : publier et déployer
 
-L’[exécution du tag v0.5.0](https://github.com/HB642802y/Session09-tp7/actions/runs/47102981036) a validé les tests et la construction Docker. La première tentative de publication a reçu `denied` de GHCR. L’artefact `maintai-modele` de ce run a été extrait dans le dossier de déploiement.
+L’[exécution du tag v0.5.0](https://github.com/HB642802y/Session09-tp7/actions/runs/47102981036) a validé les tests et la construction Docker. La première tentative de publication a reçu `denied` de GHCR. La relance a publié l’image après l’ajout du droit Write pour le dépôt dans les paramètres du package. L’artefact `maintai-modele` de ce run a été extrait dans le dossier de déploiement.
 
-La répétition locale avec l’image construite sur ce PC a donné `{"status":"ok","model_loaded":true}` à `http://127.0.0.1:18000/health` et `ok` sur le contrôle Streamlit à `http://127.0.0.1:18501/_stcore/health`. Les 50 prédictions de la simulation chaude ont détecté une dérive sur `temperature_c` seule, avec un écart de 1,48 écart-type et un code de sortie de 1. Les observations depuis un autre PC restent à relever.
+La répétition locale a validé l’API, Streamlit et la dérive. Le déploiement de l’image GHCR a ensuite chargé le modèle et servi l’API et Streamlit sur les ports 8000 et 8501.
 
 Le nom complet de l'image publiée (dernière ligne de l'étape « Publier l'image ») :
 
@@ -83,44 +141,46 @@ ghcr.io/hb642802y/maintai:v0.5.0
 Sur le PC de déploiement (prénom du membre : …), sortie de `docker compose ps` :
 
 ```
-(collez ici)
+NAME                 IMAGE                              SERVICE   STATUS   PORTS
+maintai-prod-api-1   ghcr.io/hb642802y/maintai:v0.5.0   api       Up       0.0.0.0:8000->8000/tcp
+maintai-prod-ui-1    ghcr.io/hb642802y/maintai:v0.5.0   ui        Up       0.0.0.0:8501->8501/tcp
 ```
 
 | Essai, depuis un **autre** PC | Adresse utilisée | Réponse |
 |---|---|---|
-| `GET /health` | `http://<IP>:8000/health` | |
-| l'interface Streamlit | `http://<IP>:8501` | |
-| `simulate --url ... --hotter 15` | | |
+| `GET /health` | `http://192.168.11.106:8000/health` | Réponse confirmée depuis un autre PC |
+| l'interface Streamlit | `http://192.168.11.106:8501` | Interface accessible depuis un autre PC |
+| `simulate --url ... --hotter 15` | Conteneur API sur le poste de déploiement | 50 relevés envoyés, 16 alertes |
 
 Sortie de `docker compose exec api python -m maintai.drift` sur le PC de déploiement :
 
 ```
-(collez ici)
+100 relevés reçus, comparés à 5000 relevés d’entraînement
+  temperature_c    écart  1.48   DÉRIVE
+  vibration_mm_s   écart  0.06   ok
+  load_pct         écart  0.02   ok
+  runtime_hours    écart  0.12   ok
 ```
+
+Code de sortie de la commande de dérive `1`. Le journal monté dans les conteneurs contenait aussi les 50 relevés chauds de la répétition locale.
 
 Pourquoi l'écart de `temperature_c` est-il plus grand ici qu'au sprint 2, pour des relevés aussi chauds ?
 
-…
+Au sprint 2, les relevés normaux restent dans le journal lorsque les relevés chauds s’y ajoutent. La moyenne du lot mixte se rapproche donc de la moyenne de référence. Ici, les 100 relevés du journal provenaient de simulations chaudes.
 
 Mise à jour puis retour arrière :
 
 | Étape | Valeur de `MAINTAI_IMAGE` | Version affichée dans `/docs` | Durée |
 |---|---|---|---|
-| version 1 | | | |
-| version 2 | | | |
-| retour arrière | | | |
+| version 1 | `ghcr.io/hb642802y/maintai:v0.5.0` | 0.5.0 | |
+| version 2 | `ghcr.io/hb642802y/maintai:v0.5.1` | 0.5.1 | 32,4 s, téléchargement compris |
+| retour arrière | `ghcr.io/hb642802y/maintai:v0.5.0` | 0.5.0 | 3,9 s, image en cache |
 
-Mesures de la répétition locale avec le modèle du tag v0.5.0.
-
-| Étape | Image locale | Version renvoyée par l’API | Durée |
-|---|---|---|---|
-| Version initiale | `maintai:tp7-local-0.5.0` | 0.5.0 | |
-| Mise à jour | `maintai:tp7-local-0.5.1` | 0.5.1 | 4,4 s |
-| Retour arrière | `maintai:tp7-local-0.5.0` | 0.5.0 | 4,1 s |
+La version a été lue dans le schéma utilisé par `/docs`. À chaque changement, `/health` a confirmé le chargement du modèle correspondant et Streamlit a répondu. [Run de publication v0.5.1](https://github.com/HB642802y/Session09-tp7/actions/runs/47199646922)
 
 Que faut-il sur le PC de déploiement ? Qu'est-ce qui n'y est **pas** ?
 
-…
+Il faut Docker et Compose, un accès à l’image GHCR, le fichier Compose, le `.env` et les artefacts du run de la version. Python, les dépendances et le code d’exécution sont dans l’image. Le poste n’a besoin ni d’une installation Python ni d’un clone du dépôt.
 
 ## 5. Comparaison : MLflow + Docker + GitHub Actions, Kubeflow, Azure ML
 
@@ -151,21 +211,21 @@ GitHub Actions publie l’image dans GHCR et conserve le modèle et le dataset d
 ## 7. Questions de compréhension
 
 1. Intégration continue : que vérifie-t-elle, et que ne vérifie-t-elle pas ?
-   …
+   Elle vérifie le lint, la génération des données, l’entraînement, les tests automatisés et la construction de l’image. La disponibilité du service sur le réseau de déploiement et la qualité réelle des prédictions nécessitent des mesures sur ce poste et sur des données représentatives.
 2. Pourquoi l'image n'est-elle publiée que pour un tag `v*`, et pas à chaque push ?
-   …
+   Le tag associe l’image publiée à une version explicite et permet de sélectionner la même version pour un déploiement ou un retour arrière.
 3. Le mot de passe de ghcr.io n'apparaît nulle part dans `ci.yml`. D'où vient-il ?
-   …
+   GitHub Actions fournit `GITHUB_TOKEN` au workflow. L’étape de publication le transmet à Docker par l’entrée standard, avec le droit `packages: write`.
 4. `/health` répond `ok` mais les prédictions sont fausses. Lequel des trois niveaux de surveillance peut le voir ?
-   …
+   La surveillance du modèle peut alerter sur un changement de distribution des entrées. Pour confirmer que les prédictions sont fausses, il faut les comparer à des pannes réellement observées.
 
 ## 8. Le rendu Git
 
-- Lien de la pull request : …
-- La CI est verte sur la pull request : oui / non
-- Le tag `tp7` existe sur GitHub : oui / non
-- `git status` avant le commit : `.env`, `models/`, `logs/` ou `data/*.csv` apparaissaient-ils ? oui / non
+- Pull requests : [Sprint 2](https://github.com/HB642802y/Session09-tp7/pull/1) et [version 0.5.1](https://github.com/HB642802y/Session09-tp7/pull/2).
+- La CI est verte sur les deux pull requests.
+- Le tag de rendu `tp7` doit pointer sur le commit final de `main` après fusion du compte rendu.
+- Avant le commit, `git status` n?affichait aucun `.env`, mod?le, journal ou CSV de donn?es.
 
 ## 9. Ce qui reste flou
 
-…
+La commande de dérive mesure les changements des relevés. Pour fixer un seuil d’alerte adapté à des machines réelles, il faudrait des relevés représentatifs et un historique de pannes.
